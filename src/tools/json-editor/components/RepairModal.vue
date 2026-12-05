@@ -33,11 +33,12 @@ function cancel() {
 </script>
 
 <template>
+  <!-- 宽度用内联样式：Naive UI 卡片的未分层样式会盖过 @layer utilities 里的宽度类 -->
   <NModal
     :show="candidate !== null"
     preset="card"
     title="修复预览"
-    class="w-[min(38rem,92vw)]"
+    style="width: min(38rem, 92vw)"
     :mask-closable="true"
     @update:show="cancel"
   >

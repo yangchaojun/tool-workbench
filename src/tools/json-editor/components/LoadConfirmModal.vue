@@ -19,11 +19,12 @@ const pendingSize = computed(() =>
 </script>
 
 <template>
+  <!-- 宽度用内联样式：Naive UI 卡片的未分层样式会盖过 @layer utilities 里的宽度类 -->
   <NModal
     :show="pending !== null"
     preset="card"
     title="载入并覆盖当前内容？"
-    class="w-[min(28rem,92vw)]"
+    style="width: min(28rem, 92vw)"
     :mask-closable="true"
     @update:show="store.cancelPendingLoad()"
   >
