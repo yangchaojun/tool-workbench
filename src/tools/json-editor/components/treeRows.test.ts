@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
+import fc from 'fast-check'
 
 import { flattenTree, type TreeRow } from './treeRows'
 import { pathKey } from './treeState'
+import { jsonValueType } from './treeTypes'
 import type { JsonPath } from '../editor/mutations'
 
 /** 只展开前 2 层（与树形视图默认行为一致） */
@@ -85,5 +87,104 @@ describe('flattenTree', () => {
     const rows = flattenTree([1, 2], defaultOpen)
     expect(rows[0].name).toBe('(根)')
     expect(nodeRows(rows).filter((r) => r.depth === 1).every((r) => r.parentIsArray)).toBe(true)
+  })
+
+  it('isOpen 收到的 key 即该容器节点行的 key', () => {
+    const seen: string[] = []
+    const rows = flattenTree(
+      { a: { b: 1 }, c: [1], d: 2 },
+      (_path, _depth, key) => {
+        seen.push(key)
+        return false
+      },
+    )
+    expect(seen).toEqual(nodeRows(rows).filter((r) => r.isContainer).map((r) => r.key))
+  })
+})
+
+// 改造前 flattenTree 的原样拷贝：新实现必须产出逐字段相同的行
+function legacyFlattenTree(
+  data: unknown,
+  isOpen: (path: JsonPath, depth: number) => boolean,
+  rootName = '(根)',
+): TreeRow[] {
+  const rows: TreeRow[] = []
+  walk(data, [], rootName, 0, false)
+  return rows
+
+  function walk(value: unknown, path: JsonPath, name: string, depth: number, parentIsArray: boolean): void {
+    const kind = jsonValueType(value)
+    const isContainer = kind === 'object' || kind === 'array'
+    const open = isContainer && isOpen(path, depth)
+    const key = pathKey(path)
+    rows.push({
+      key,
+      type: 'node',
+      path,
+      name,
+      value,
+      depth,
+      parentIsArray,
+      kind,
+      isContainer,
+      open,
+      childCount: isContainer ? legacyChildEntries(value, kind).length : 0,
+    })
+    if (!open) return
+    const children = legacyChildEntries(value, kind)
+    if (children.length === 0) {
+      rows.push({
+        key: key + '\u0000empty',
+        type: 'empty',
+        path,
+        name: kind === 'array' ? '空数组' : '空对象',
+        value: undefined,
+        depth: depth + 1,
+        parentIsArray: false,
+        kind: 'null',
+        isContainer: false,
+        open: false,
+        childCount: 0,
+      })
+      return
+    }
+    const childIsArray = kind === 'array'
+    for (const [childKey, childValue] of children) {
+      walk(childValue, [...path, childKey], childKey, depth + 1, childIsArray)
+    }
+    rows.push({
+      key: key + '\u0000close',
+      type: 'close',
+      path,
+      name: kind === 'array' ? ']' : '}',
+      value: undefined,
+      depth,
+      parentIsArray,
+      kind,
+      isContainer: true,
+      open: true,
+      childCount: children.length,
+    })
+  }
+}
+
+function legacyChildEntries(value: unknown, kind: TreeRow['kind']): Array<[string, unknown]> {
+  if (kind === 'array') return (value as unknown[]).map((v, i) => [String(i), v] as [string, unknown])
+  if (kind === 'object') return Object.entries(value as Record<string, unknown>)
+  return []
+}
+
+describe('flattenTree 与改造前的实现等价', () => {
+  it('任意 JSON 在各种展开判定下，行序列逐字段一致', () => {
+    fc.assert(
+      fc.property(fc.jsonValue({ maxDepth: 6 }), fc.integer({ min: 0, max: 9 }), (data, seed) => {
+        // 混合「按深度」与「按路径」的判定，覆盖各种折叠组合
+        const seeded = (path: JsonPath, depth: number) => (depth * 7 + path.length * 3 + seed) % 3 === 0
+        for (const isOpen of [noneOpen, allOpen, defaultOpen, seeded]) {
+          expect(flattenTree(data, isOpen)).toEqual(legacyFlattenTree(data, isOpen))
+        }
+      }),
+      { numRuns: 300 },
+    )
   })
 })

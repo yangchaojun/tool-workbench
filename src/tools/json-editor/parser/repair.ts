@@ -42,9 +42,7 @@ class RepairFail extends Error {
 /** 行首偏移表：把字符偏移换算成 1 起始 行:列 */
 function buildLineStarts(text: string): number[] {
   const starts = [0]
-  for (let i = 0; i < text.length; i += 1) {
-    if (text[i] === '\n') starts.push(i + 1)
-  }
+  for (let at = text.indexOf('\n'); at !== -1; at = text.indexOf('\n', at + 1)) starts.push(at + 1)
   return starts
 }
 
@@ -61,6 +59,21 @@ function lineColOf(starts: number[], pos: number): { line: number; column: numbe
 
 const IDENT_START = /[A-Za-z_$]/
 const IDENT_PART = /[A-Za-z0-9_$]/
+
+/** 字符类位标记（charClass 的返回值），供 takeRun 成批带走 */
+const WS = 1
+const NUM = 2
+const PLAIN = 4
+
+/** 空白 / 数字字符 / 双引号字符串里的普通字符（非引号、反斜杠、控制字符），可叠加 */
+function charClass(code: number): number {
+  if (code === 32) return WS | PLAIN // 空格
+  if (code === 9 || code === 10 || code === 13) return WS // \t \n \r
+  if ((code >= 48 && code <= 57) || code === 46 || code === 43 || code === 45 || code === 69 || code === 101) {
+    return NUM | PLAIN // 0-9 . + - E e
+  }
+  return code >= 32 && code !== 34 && code !== 92 ? PLAIN : 0 // 排除 " 与 \
+}
 
 const SIMPLE_ESCAPES: Record<string, string> = {
   n: '\n',
@@ -102,6 +115,9 @@ class Fixer {
   private readonly out: string[] = []
   readonly fixes: RepairFix[] = []
   private readonly lineStarts: number[]
+  /** 挂起的原样片段 [runFrom, runTo)：已消费未落盘，遇到改写或收尾时才并入输出 */
+  private runFrom = -1
+  private runTo = 0
   pos = 0
 
   constructor(readonly src: string) {
@@ -109,21 +125,24 @@ class Fixer {
   }
 
   get output(): string {
+    this.flushRun()
     return this.out.join('')
   }
 
-  /** 已输出的块数（配合 truncateOutput 做回退标记） */
+  /** 已输出的块数（配合 truncateOutput 做回退标记）；挂起的原样片段算作一个块 */
   get outLength(): number {
-    return this.out.length
+    return this.out.length + (this.runFrom === -1 ? 0 : 1)
   }
 
   /** 丢弃标记之后已输出的内容（用于尾逗号回退） */
   truncateOutput(mark: number): void {
+    this.flushRun()
     this.out.length = mark
   }
 
   /** 回退后重吐 [from, to) 中的空白与注释（不含被移除的逗号本身） */
   replayWhitespace(from: number, to: number): void {
+    this.flushRun()
     const segment = this.src.slice(from, to)
     if (segment !== '') this.out.push(segment)
   }
@@ -132,19 +151,29 @@ class Fixer {
     return this.src[this.pos + offset]
   }
 
-  /** 原样消费并输出 n 个字符 */
+  /** 原样消费 n 个字符（并入挂起片段，不逐字符落盘） */
   take(n = 1): void {
-    this.out.push(this.src.slice(this.pos, this.pos + n))
+    if (this.runFrom === -1) this.runFrom = this.pos
     this.pos += n
+    this.runTo = this.pos
+  }
+
+  /** 从当前位置起原样消费属于该字符类的整段游程（不匹配则不动） */
+  private takeRun(wanted: number): void {
+    let end = this.pos
+    while (end < this.src.length && (charClass(this.src.charCodeAt(end)) & wanted) !== 0) end += 1
+    if (end > this.pos) this.take(end - this.pos)
   }
 
   /** 直接输出一段文本（无对应原文，如补插的逗号） */
   pushText(text: string): void {
+    this.flushRun()
     this.out.push(text)
   }
 
   /** 把 [from, pos) 的原文替换为 replacement，并记一次修改 */
   replace(from: number, replacement: string, kind: string): void {
+    this.flushRun()
     const before = this.src.slice(from, this.pos)
     if (before === replacement) return
     const { line, column } = lineColOf(this.lineStarts, from)
@@ -154,6 +183,7 @@ class Fixer {
 
   /** 在当前位置插入文本（无被替换内容），并记一次修改 */
   insert(replacement: string, kind: string): void {
+    this.flushRun()
     const { line, column } = lineColOf(this.lineStarts, this.pos)
     this.fixes.push({ line, column, before: '', after: replacement, kind })
     this.out.push(replacement)
@@ -165,6 +195,13 @@ class Fixer {
     this.fixes.push({ line, column, before: removed, after: '', kind })
   }
 
+  /** 把挂起的原样片段并入输出；任何非原样的输出都必须先经过这里 */
+  private flushRun(): void {
+    if (this.runFrom === -1) return
+    this.out.push(this.src.slice(this.runFrom, this.runTo))
+    this.runFrom = -1
+  }
+
   fail(message: string): never {
     throw new RepairFail(message, this.pos)
   }
@@ -174,7 +211,7 @@ class Fixer {
     for (;;) {
       const ch = this.peek()
       if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r') {
-        this.take()
+        this.takeRun(WS)
         continue
       }
       if (ch === '/' && this.peek(1) === '/') {
@@ -222,7 +259,7 @@ class Fixer {
           this.replace(this.pos - 1, JSON.stringify(ch).slice(1, -1), '转义控制字符')
           continue
         }
-        this.take()
+        this.takeRun(PLAIN)
       }
     }
 
@@ -251,14 +288,14 @@ class Fixer {
       after: converted,
       kind: '引号规范化',
     })
-    this.out.push(converted)
+    this.pushText(converted)
   }
 
   parseNumber(): void {
     const from = this.pos
     if (this.peek() === '-') this.take()
     // 宽松吃进数字字符（含指数符号），最终由 JSON.parse 把关
-    while (this.peek() !== undefined && /[0-9.eE+-]/.test(this.peek()!)) this.take()
+    this.takeRun(NUM)
     if (this.pos === from) this.fail('无效的数字')
   }
 }

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import fc from 'fast-check'
 
 import {
   DOC_HISTORY_BUDGET_BYTES,
@@ -168,6 +169,54 @@ describe('fitBudget：总字节预算降级', () => {
     const next = fitBudget([e1, e2], META_OVERHEAD_BYTES)
     expect(next).toHaveLength(1)
     expect(next[0].id).toBe('a')
+  })
+
+  it('未降级的条目保持原对象，入参不被修改', () => {
+    const fresh = entry({ id: 'a', content: 'x'.repeat(1000) })
+    const old = entry({ id: 'b', content: 'y'.repeat(1000) })
+    const next = fitBudget([fresh, old], 1000 + 2 * META_OVERHEAD_BYTES)
+    expect(next[0]).toBe(fresh)
+    expect(next[1]).not.toBe(old)
+    expect(old.content).toBe('y'.repeat(1000))
+  })
+})
+
+// 改造前 fitBudget 的原样拷贝：新实现必须给出逐条相同的结果
+function legacyFitBudget(
+  entries: DocumentHistoryEntry[],
+  budget: number,
+): DocumentHistoryEntry[] {
+  const next = [...entries]
+  const total = () => next.reduce((sum, e) => sum + entryStoredSize(e), 0)
+  while (total() > budget) {
+    let degraded = false
+    for (let i = next.length - 1; i >= 0; i -= 1) {
+      if (next[i]!.content !== null) {
+        next[i] = { ...next[i]!, content: null }
+        degraded = true
+        break
+      }
+    }
+    if (!degraded) {
+      next.pop() // 全部已仅元信息仍超预算：丢最旧
+    }
+  }
+  return next
+}
+
+describe('fitBudget 与改造前的实现等价', () => {
+  it('任意全文/仅元信息组合与任意预算，降级与丢弃的条目一致', () => {
+    fc.assert(
+      fc.property(
+        fc.array(fc.constantFrom(null, '', 'abc', 'x'.repeat(1000), '中'.repeat(50_000)), { maxLength: 8 }),
+        fc.integer({ min: 0, max: 160_000 }),
+        (contents, budget) => {
+          const entries = contents.map((content, i) => entry({ id: `e${i}`, content }))
+          expect(fitBudget(entries, budget)).toEqual(legacyFitBudget(entries, budget))
+        },
+      ),
+      { numRuns: 400 },
+    )
   })
 })
 

@@ -570,7 +570,10 @@ export const useJsonEditorStore = defineStore('json-editor', () => {
 
   function undo(): boolean {
     if (active === null) return false
-    const snapshot = active.history.undo({ text: input.value, data: data.value })
+    const snapshot = active.history.undo({
+      text: input.value,
+      data: dataStale.value ? undefined : data.value,
+    })
     if (snapshot === null) return false
     syncHistoryVersion()
     restoreSnapshot(snapshot)
@@ -579,7 +582,10 @@ export const useJsonEditorStore = defineStore('json-editor', () => {
 
   function redo(): boolean {
     if (active === null) return false
-    const snapshot = active.history.redo({ text: input.value, data: data.value })
+    const snapshot = active.history.redo({
+      text: input.value,
+      data: dataStale.value ? undefined : data.value,
+    })
     if (snapshot === null) return false
     syncHistoryVersion()
     restoreSnapshot(snapshot)

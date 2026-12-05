@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, toRaw } from 'vue'
 import { NVirtualList } from 'naive-ui'
 import type { VirtualListInst } from 'naive-ui'
 
@@ -28,11 +28,13 @@ const rootSummary = computed(() => {
 
 /**
  * 可见行（含展开容器内的全部子行与闭合/空行）。
- * 读 expandVersion：expandAll 写入的深层路径不在既有依赖内，需版本号兜底重算。
+ * 展开态的每次写入都会递增 expandVersion，读版本号即建立依赖：
+ * 直接查原始 Map，免去逐节点的响应式代理与 store action 开销。
  */
 const rows = computed(() => {
+  const expanded = toRaw(store.treeState.expanded)
   void store.treeState.expandVersion
-  return flattenTree(store.data, (path, depth) => store.isExpanded(path, depth))
+  return flattenTree(store.data, (_path, depth, key) => expanded.get(key) ?? depth < 2)
 })
 
 const virtualListRef = ref<VirtualListInst | null>(null)

@@ -14,8 +14,8 @@ import {
 
 /**
  * CodeMirror 6 的窄契约封装（见 docs/adr/0001）。
- * value / readonly / language / errorMark 之外，history / search / placeholder
- * 为逐次扩展的契约项（ADR-0001：优先扩展契约而非绕过它）；
+ * value / readonly / language / errorMark 之外，history / search / placeholder /
+ * lineWrapping 为逐次扩展的契约项（ADR-0001：优先扩展契约而非绕过它）；
  * 语言相关的智能（校验、错误定位）全部留在工具侧。
  */
 const props = withDefaults(
@@ -33,6 +33,8 @@ const props = withDefaults(
     search?: boolean
     /** 空文档时显示的占位文案 */
     placeholder?: string
+    /** 长行自动换行；默认不换行，横向滚动 */
+    lineWrapping?: boolean
   }>(),
   {
     readonly: false,
@@ -41,6 +43,7 @@ const props = withDefaults(
     history: true,
     search: false,
     placeholder: '',
+    lineWrapping: false,
   },
 )
 
@@ -52,9 +55,14 @@ let view: EditorView | null = null
 const languageConf = new Compartment()
 const readonlyConf = new Compartment()
 const placeholderConf = new Compartment()
+const wrapConf = new Compartment()
 
 function placeholderExtension(text: string): Extension[] {
   return text === '' ? [] : [cmPlaceholder(text)]
+}
+
+function wrapExtension(wrap: boolean): Extension[] {
+  return wrap ? [EditorView.lineWrapping] : []
 }
 
 onMounted(() => {
@@ -71,6 +79,7 @@ onMounted(() => {
         languageConf.of(props.language === 'json' ? json() : []),
         readonlyConf.of(readonlyExtensions(props.readonly)),
         placeholderConf.of(placeholderExtension(props.placeholder)),
+        wrapConf.of(wrapExtension(props.lineWrapping)),
         EditorView.updateListener.of((update) => {
           if (update.docChanged) {
             emit('update:modelValue', update.state.doc.toString())
@@ -113,6 +122,13 @@ watch(
   () => props.placeholder,
   (value) => {
     view?.dispatch({ effects: placeholderConf.reconfigure(placeholderExtension(value)) })
+  },
+)
+
+watch(
+  () => props.lineWrapping,
+  (value) => {
+    view?.dispatch({ effects: wrapConf.reconfigure(wrapExtension(value)) })
   },
 )
 

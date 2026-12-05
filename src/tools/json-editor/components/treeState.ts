@@ -9,9 +9,12 @@ import { reactive, ref } from 'vue'
 import type { JsonValueType } from './treeTypes'
 import type { JsonPath } from '../editor/mutations'
 
-/** 路径 → 状态键（用不可见分隔符避免键名歧义） */
+/** 路径 → 状态键的分隔符：不可见字符，避免键名歧义 */
+export const PATH_KEY_SEPARATOR = '\u001f'
+
+/** 路径 → 状态键 */
 export function pathKey(path: JsonPath): string {
-  return path.join('\u001f')
+  return path.join(PATH_KEY_SEPARATOR)
 }
 
 /** 路径 → 显式展开态；未记录的路径回落默认值（前 2 层展开） */

@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { NButton, NIcon, NInput } from 'naive-ui'
+import { NButton, NIcon } from 'naive-ui'
 import { CloudUploadOutline } from '@vicons/ionicons5'
 
+import CodeEditor from '@/shared/components/code-editor/CodeEditor.vue'
 import { diffJson, diffStats } from '../diff/diff'
 import { locateJsonError } from '../parser/locate'
 import { formatBytes, UPLOAD_CAP_BYTES } from '../stores/jsonEditor'
@@ -127,14 +128,16 @@ async function onFile(event: Event, side: 'left' | 'right') {
             载入
           </NButton>
         </div>
-        <NInput
-          :value="side.text"
-          type="textarea"
-          class="font-mono"
-          :autosize="{ minRows: 8, maxRows: 14 }"
-          placeholder='{"example": true}'
-          @update:value="(v: string) => (key === 'left' ? (leftText = v) : (rightText = v))"
-        />
+        <!-- 输入走共享 CodeEditor：按视口渲染，大文档逐键输入不再全文重排（见 ADR-0005） -->
+        <div class="h-64 overflow-clip rounded border border-border">
+          <CodeEditor
+            :model-value="side.text"
+            language="json"
+            line-wrapping
+            placeholder='{"example": true}'
+            @update:model-value="(v: string) => (key === 'left' ? (leftText = v) : rightText = v)"
+          />
+        </div>
         <input
           :ref="(el) => setFileRef(key as 'left' | 'right', el)"
           type="file"
@@ -161,9 +164,7 @@ async function onFile(event: Event, side: 'left' | 'right') {
             <span class="text-json-number">~ {{ stats?.changed ?? 0 }} 修改</span>
           </template>
         </div>
-        <div v-if="!identical" class="max-h-[60vh] overflow-auto">
-          <DiffTree :node="diffResult" :depth="0" />
-        </div>
+        <DiffTree v-if="!identical" :node="diffResult" />
       </template>
     </div>
   </div>
