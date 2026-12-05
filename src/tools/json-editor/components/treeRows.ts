@@ -5,7 +5,7 @@
 
 import { jsonValueType } from './treeTypes'
 import type { JsonValueType } from './treeTypes'
-import { pathKey } from './treeState'
+import { PATH_KEY_SEPARATOR } from './treeState'
 import type { JsonPath } from '../editor/mutations'
 
 export interface TreeRow {
@@ -30,13 +30,8 @@ export interface TreeRow {
 const CLOSE_SUFFIX = '\u0000close'
 const EMPTY_SUFFIX = '\u0000empty'
 
-export type IsOpen = (path: JsonPath, depth: number) => boolean
-
-function childEntries(value: unknown, kind: JsonValueType): Array<[string, unknown]> {
-  if (kind === 'array') return (value as unknown[]).map((v, i) => [String(i), v] as [string, unknown])
-  if (kind === 'object') return Object.entries(value as Record<string, unknown>)
-  return []
-}
+/** isOpen 的第三个参数是节点行的 key（pathKey(path)），省得调用方重算 */
+export type IsOpen = (path: JsonPath, depth: number, key: string) => boolean
 
 /**
  * 扁平化整棵树。isOpen 决定每个容器的展开态（与 treeState 的展开记忆一致）。
@@ -44,14 +39,24 @@ function childEntries(value: unknown, kind: JsonValueType): Array<[string, unkno
  */
 export function flattenTree(data: unknown, isOpen: IsOpen, rootName = '(根)'): TreeRow[] {
   const rows: TreeRow[] = []
-  walk(data, [], rootName, 0, false)
+  walk(data, [], '', rootName, 0, false)
   return rows
 
-  function walk(value: unknown, path: JsonPath, name: string, depth: number, parentIsArray: boolean): void {
+  /** key 即 pathKey(path)：由父 key 拼出，免得每行重新 join */
+  function walk(
+    value: unknown,
+    path: JsonPath,
+    key: string,
+    name: string,
+    depth: number,
+    parentIsArray: boolean,
+  ): void {
     const kind = jsonValueType(value)
     const isContainer = kind === 'object' || kind === 'array'
-    const open = isContainer && isOpen(path, depth)
-    const key = pathKey(path)
+    const open = isContainer && isOpen(path, depth, key)
+    const items = kind === 'array' ? (value as unknown[]) : undefined
+    const keys = kind === 'object' ? Object.keys(value as object) : undefined
+    const childCount = keys?.length ?? items?.length ?? 0
     rows.push({
       key,
       type: 'node',
@@ -63,11 +68,10 @@ export function flattenTree(data: unknown, isOpen: IsOpen, rootName = '(根)'): 
       kind,
       isContainer,
       open,
-      childCount: isContainer ? childEntries(value, kind).length : 0,
+      childCount,
     })
     if (!open) return
-    const children = childEntries(value, kind)
-    if (children.length === 0) {
+    if (childCount === 0) {
       rows.push({
         key: key + EMPTY_SUFFIX,
         type: 'empty',
@@ -83,9 +87,18 @@ export function flattenTree(data: unknown, isOpen: IsOpen, rootName = '(根)'): 
       })
       return
     }
-    const childIsArray = kind === 'array'
-    for (const [childKey, childValue] of children) {
-      walk(childValue, [...path, childKey], childKey, depth + 1, childIsArray)
+    // 根的子行 key 就是段名本身（pathKey 对单段路径不加分隔符）
+    const keyPrefix = path.length === 0 ? '' : key + PATH_KEY_SEPARATOR
+    if (items !== undefined) {
+      for (let i = 0; i < items.length; i += 1) {
+        const childName = String(i)
+        walk(items[i], [...path, childName], keyPrefix + childName, childName, depth + 1, true)
+      }
+    } else {
+      const record = value as Record<string, unknown>
+      for (const childName of keys!) {
+        walk(record[childName], [...path, childName], keyPrefix + childName, childName, depth + 1, false)
+      }
     }
     rows.push({
       key: key + CLOSE_SUFFIX,
@@ -98,7 +111,7 @@ export function flattenTree(data: unknown, isOpen: IsOpen, rootName = '(根)'): 
       kind,
       isContainer: true,
       open: true,
-      childCount: children.length,
+      childCount,
     })
   }
 }

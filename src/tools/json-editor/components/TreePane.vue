@@ -9,6 +9,7 @@ import {
 
 import TreeView from './TreeView.vue'
 import QueryPanel from './QueryPanel.vue'
+import { findMatches } from './treeFind'
 import { useJsonEditorStore } from '../stores/jsonEditor'
 import { pathKey } from './treeState'
 import type { JsonPath as MutPath } from '../editor/mutations'
@@ -25,29 +26,7 @@ const findText = ref('')
 const matchPaths = ref<MutPath[]>([])
 const matchIndex = ref(0)
 
-const matches = computed(() => {
-  const query = findText.value.trim().toLowerCase()
-  if (query === '' || store.data === undefined) return []
-  const out: MutPath[] = []
-  walk(store.data, [], query)
-  return out
-
-  function walk(value: unknown, path: MutPath, q: string) {
-    if (path.length > 0) {
-      const key = path[path.length - 1]
-      if (key.toLowerCase().includes(q) || (typeof value === 'string' && value.toLowerCase().includes(q))) {
-        out.push(path)
-      }
-    }
-    if (value !== null && typeof value === 'object') {
-      if (Array.isArray(value)) {
-        value.forEach((item, i) => walk(item, [...path, String(i)], q))
-      } else {
-        for (const [k, v] of Object.entries(value)) walk(v, [...path, k], q)
-      }
-    }
-  }
-})
+const matches = computed(() => findMatches(store.data, findText.value.trim().toLowerCase()))
 
 watch(matches, (list, old) => {
   // 数据引用变化（树编辑）但匹配集相同时不重置定位，避免每次编辑都跳动
