@@ -147,6 +147,12 @@ const processOptions = [
 ]
 
 const processError = ref<string | null>(null)
+watch(
+  () => store.input,
+  () => {
+    processError.value = null
+  },
+)
 
 function onProcess(key: string | number) {
   processError.value = null
@@ -303,6 +309,16 @@ function pickFile() {
       >
         {{ status.text }}
       </span>
+      <!-- 仅语法错误提供修复入口；文件加载失败（loadError）同样显示为 error 态 -->
+      <NButton
+        v-if="store.loadError === null && store.result?.ok === false"
+        size="tiny"
+        type="primary"
+        secondary
+        @click="onProcess('repair')"
+      >
+        智能修复
+      </NButton>
       <span v-if="status.kind === 'ok'" class="text-muted-foreground">
         {{ formatBytes(store.byteSize) }}
       </span>

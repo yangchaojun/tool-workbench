@@ -1,4 +1,4 @@
-import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
+import { computed, onScopeDispose, ref, shallowRef, triggerRef, watch } from 'vue'
 import { defineStore } from 'pinia'
 
 import { loadZodJson, removeZodJson, saveZodJson } from '@/shared/storage/zodStorage'
@@ -334,19 +334,26 @@ export const useJsonEditorStore = defineStore('json-editor', () => {
     return true
   }
 
+  /** tabs 是 shallowRef：原地改标签字段不会触发更新，改名后需手动通知界面 */
+  function setTabName(tab: JsonTab, name: string) {
+    tab.name = name
+    triggerRef(tabs)
+  }
+
   function renameTab(id: string, rawName: string): boolean {
     const tab = tabs.value.find((item) => item.id === id)
     const name = rawName.trim()
     if (tab === undefined || name === '' || name.length > 120) return false
-    tab.name = name
+    setTabName(tab, name)
     persist()
     return true
   }
 
   // ── 校验：引擎造值，定位器找错（docs/adr/0002）─────────────────
 
+  /** 数据源过期（文本未通过校验）时快照不带数据，恢复时走重新校验路径 */
   function markSettled() {
-    lastSettled = { text: input.value, data: data.value }
+    lastSettled = { text: input.value, data: dataStale.value ? undefined : data.value }
     if (active !== null) active.lastSettled = lastSettled
   }
 
@@ -375,8 +382,9 @@ export const useJsonEditorStore = defineStore('json-editor', () => {
   }
 
   function applyValidatedTab(tab: JsonTab) {
-    if (tab.input !== tab.lastSettled.text) tab.history.push({ text: tab.input, data: tab.data }, 'text')
-    tab.lastSettled = { text: tab.input, data: tab.data }
+    // 防抖校验即文本键入的提交点：入栈的是改动前的快照（ADR-0003）
+    if (tab.input !== tab.lastSettled.text) tab.history.push({ ...tab.lastSettled }, 'text')
+    tab.lastSettled = { text: tab.input, data: tab.dataStale ? undefined : tab.data }
     tab.historyVersion = tab.history.version
     if (tab !== active) return
     historyVersion.value = tab.history.version
@@ -510,6 +518,20 @@ export const useJsonEditorStore = defineStore('json-editor', () => {
   function commitTextInput() {
     if (active === null || input.value === lastSettled.text) return
     active.history.push({ ...lastSettled }, 'text')
+    syncHistoryVersion()
+  }
+
+  /**
+   * 整段写回前的入栈（ADR-0003：一切整段写回动作都留改动前快照）。
+   * 文本未变不入栈；键入尚未校验时，键入前的状态与键入后的文本各留一步。
+   */
+  function commitBeforeRewrite(next: string) {
+    if (active === null || next === input.value) return
+    commitTextInput()
+    active.history.push(
+      input.value === lastSettled.text ? { ...lastSettled } : { text: input.value, data: undefined },
+      'action',
+    )
     syncHistoryVersion()
   }
 
@@ -760,7 +782,7 @@ export const useJsonEditorStore = defineStore('json-editor', () => {
    */
   function applyTextTransform(text: string, forceValidate = false) {
     if (active === null) return
-    commitTextInput()
+    commitBeforeRewrite(text)
     input.value = text
     active.input = text
     active.lastValidationFailed = false
@@ -782,7 +804,7 @@ export const useJsonEditorStore = defineStore('json-editor', () => {
   /** 格式化/压缩：整段重写输入文本（数据不变），一次历史记录 */
   function rewriteInput(text: string, nextMode: OutputMode) {
     if (active === null) return
-    commitTextInput()
+    commitBeforeRewrite(text)
     input.value = text
     active.input = text
     result.value = { ok: true, data: data.value }
@@ -927,9 +949,12 @@ export const useJsonEditorStore = defineStore('json-editor', () => {
         if (requestTab !== active) return false
         const loaded = offerLoad(text, { kind: 'url', name: null, url }, `远程 ${url}`)
         if (loaded && requestTab !== null) {
-          requestTab.name = nextTabName(
-            new URL(url).pathname.split('/').filter(Boolean).at(-1) ?? '',
-            tabs.value.map((tab) => tab.name),
+          setTabName(
+            requestTab,
+            nextTabName(
+              new URL(url).pathname.split('/').filter(Boolean).at(-1) ?? '',
+              tabs.value.map((tab) => tab.name),
+            ),
           )
           persist()
         }
@@ -960,7 +985,7 @@ export const useJsonEditorStore = defineStore('json-editor', () => {
       if (requestTab !== active) return
       offerLoad(text, { kind: 'file', name: file.name, url: null }, `文件 ${file.name}`)
       if (pendingLoad.value === null && requestTab !== null) {
-        requestTab.name = nextTabName(file.name, tabs.value.map((tab) => tab.name))
+        setTabName(requestTab, nextTabName(file.name, tabs.value.map((tab) => tab.name)))
         persist()
       }
     } catch {

@@ -95,6 +95,31 @@ describe('repairJson', () => {
     )
   })
 
+  it('转义字符串内未转义的控制字符', () => {
+    const { fixes, text } = expectRepair('{"a\x01":1}', { 'a\x01': 1 })
+    expect(text).toBe('{"a\\u0001":1}')
+    expect(fixes[0]?.kind).toBe('转义控制字符')
+  })
+
+  it('转义值内混合的换行 / 制表 / 回车控制字符', () => {
+    const value = 'x\ny\tz\r\nw\x01'
+    const { fixes, text } = expectRepair(`{"a":"${value}"}`, { a: value })
+    expect(text).toBe('{"a":"x\\ny\\tz\\r\\nw\\u0001"}')
+    expect(fixes).toHaveLength(5)
+  })
+
+  it('转义多行文本里的原始换行（修改点换算到原文行号）', () => {
+    const input = '{"url":"https://cdn.reba\nng.today/a.png","title":"今日热榜\nsummary"}'
+    const { fixes } = expectRepair(input, {
+      url: 'https://cdn.reba\nng.today/a.png',
+      title: '今日热榜\nsummary',
+    })
+    expect(fixes.map((f) => [f.line, f.column, f.before, f.after])).toEqual([
+      [1, 25, '\n', '\\n'],
+      [2, 30, '\n', '\\n'],
+    ])
+  })
+
   it('无法修复的错误类型如实失败（缺右括号）', () => {
     const result = repairJson('{"a":1')
     expect(result.ok).toBe(false)
@@ -103,8 +128,10 @@ describe('repairJson', () => {
   })
 
   it('修复后必须通过 JSON.parse（未通过时放弃）', () => {
-    // 未转义控制字符属于字符串内部问题，修复器不处理
-    const result = repairJson('{"a\x01":1}')
+    // 前导零数字被修复器原样放行，只能由末尾的 JSON.parse 把关
+    const result = repairJson('{"a":01}')
     expect(result.ok).toBe(false)
+    if (result.ok) throw new Error('应当失败')
+    expect(result.reason).toContain('仍未通过 JSON 校验')
   })
 })
