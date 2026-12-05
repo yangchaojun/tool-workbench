@@ -118,18 +118,21 @@ export function fitBudget(
   budget: number,
 ): DocumentHistoryEntry[] {
   const next = [...entries]
-  const total = () => next.reduce((sum, e) => sum + entryStoredSize(e), 0)
-  while (total() > budget) {
-    let degraded = false
-    for (let i = next.length - 1; i >= 0; i -= 1) {
-      if (next[i].content !== null) {
-        next[i] = { ...next[i], content: null }
-        degraded = true
-        break
-      }
-    }
-    if (!degraded) {
-      next.pop() // 全部已仅元信息仍超预算：丢最旧
+  // 各条占用只在进入时编码一次，之后随降级/丢弃增量扣减
+  const sizes = next.map(entryStoredSize)
+  let total = sizes.reduce((sum, size) => sum + size, 0)
+  /** 最靠后的全文条目下标；其右侧都已降级或丢弃，所以只需向左移动 */
+  let lastWithContent = next.length - 1
+  while (total > budget) {
+    while (lastWithContent >= 0 && next[lastWithContent]!.content === null) lastWithContent -= 1
+    if (lastWithContent >= 0) {
+      total -= sizes[lastWithContent]! - META_OVERHEAD_BYTES
+      sizes[lastWithContent] = META_OVERHEAD_BYTES
+      next[lastWithContent] = { ...next[lastWithContent]!, content: null }
+    } else {
+      next.pop()
+      sizes.pop()
+      total -= META_OVERHEAD_BYTES
     }
   }
   return next
