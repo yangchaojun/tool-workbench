@@ -9,7 +9,13 @@ import {
   lineNumbers,
   type DecorationSet,
 } from '@codemirror/view'
-import { EditorState, StateEffect, StateField, type Extension } from '@codemirror/state'
+import {
+  EditorState,
+  StateEffect,
+  StateField,
+  type Extension,
+  type Range,
+} from '@codemirror/state'
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
 import { tags as t } from '@lezer/highlight'
@@ -41,16 +47,19 @@ const errorMarkField = StateField.define<DecorationSet>({
       } else {
         const { pos, message } = effect.value
         const line = tr.state.doc.lineAt(pos)
-        next = Decoration.set(
-          [
-            Decoration.line({ class: 'cm-errorLine' }).range(line.from),
+        const ranges: Range<Decoration>[] = [
+          Decoration.line({ class: 'cm-errorLine' }).range(line.from),
+        ]
+        // Mark 装饰不能是空区间：错误位置在行尾时，波浪线落在该行最后一个字符上
+        if (line.to > line.from) {
+          ranges.push(
             Decoration.mark({
               class: 'cm-errorToken',
               attributes: { title: message },
-            }).range(Math.min(pos, line.to), line.to),
-          ],
-          true,
-        )
+            }).range(Math.min(pos, line.to - 1), line.to),
+          )
+        }
+        next = Decoration.set(ranges, true)
       }
     }
     return next
