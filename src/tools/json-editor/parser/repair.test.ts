@@ -27,6 +27,14 @@ describe('repairJson', () => {
     expect(fixes[0]?.line).toBe(3)
   })
 
+  it('转义引号、指数数字两侧的原样片段按序落盘，多层尾逗号各自回退', () => {
+    const { fixes, text } = expectRepair('[{"s": "a\\"b", "n": 1.5e-3, }, ]', [
+      { s: 'a"b', n: 1.5e-3 },
+    ])
+    expect(text).toBe('[{"s": "a\\"b", "n": 1.5e-3 } ]')
+    expect(fixes.map((f) => f.kind)).toEqual(['移除尾逗号', '移除尾逗号'])
+  })
+
   it('修复单引号字符串与内部转义', () => {
     const { fixes } = expectRepair("{'name':'It\\'s \"ok\"'}", { name: `It's "ok"` })
     expect(fixes[0]?.kind).toBe('引号规范化')
