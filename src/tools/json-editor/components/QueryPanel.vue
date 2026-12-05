@@ -4,8 +4,8 @@ import { NButton, NIcon, NInput, NSelect, NSpin } from 'naive-ui'
 import { PlayOutline, CopyOutline } from '@vicons/ionicons5'
 
 import { runQuery, type QueryLang } from '../query/query'
+import { locateResultPath } from '../query/locateResult'
 import { useJsonEditorStore } from '../stores/jsonEditor'
-import type { JsonPath } from '../editor/mutations'
 import { jsonValueType, jsonValueTypeLabels } from './treeTypes'
 
 /**
@@ -45,35 +45,10 @@ async function run() {
 }
 
 function locate(result: unknown) {
-  const path = findPath(store.data, result)
+  const path = locateResultPath(store.data, result)
   if (path === null) return
   store.expandAncestors(path)
   requestAnimationFrame(() => store.scrollToNode(path))
-}
-
-/** 在数据源里查找首个与结果深度相等的路径（=== 引用或原始值相等） */
-function findPath(data: unknown, target: unknown, path: JsonPath = []): JsonPath | null {
-  if (deepEqual(data, target) && path.length > 0) return path
-  if (data !== null && typeof data === 'object') {
-    if (Array.isArray(data)) {
-      for (let i = 0; i < data.length; i += 1) {
-        const found = findPath(data[i], target, [...path, String(i)])
-        if (found !== null) return found
-      }
-    } else {
-      for (const [k, v] of Object.entries(data)) {
-        const found = findPath(v, target, [...path, k])
-        if (found !== null) return found
-      }
-    }
-  }
-  return null
-}
-
-function deepEqual(a: unknown, b: unknown): boolean {
-  if (a === b) return true
-  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false
-  return JSON.stringify(a) === JSON.stringify(b)
 }
 
 function resultLabel(value: unknown): string {
