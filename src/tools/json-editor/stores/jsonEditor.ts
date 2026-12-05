@@ -1,4 +1,4 @@
-import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
+import { computed, onScopeDispose, ref, shallowRef, triggerRef, watch } from 'vue'
 import { defineStore } from 'pinia'
 
 import { loadZodJson, removeZodJson, saveZodJson } from '@/shared/storage/zodStorage'
@@ -334,11 +334,17 @@ export const useJsonEditorStore = defineStore('json-editor', () => {
     return true
   }
 
+  /** tabs 是 shallowRef：原地改标签字段不会触发更新，改名后需手动通知界面 */
+  function setTabName(tab: JsonTab, name: string) {
+    tab.name = name
+    triggerRef(tabs)
+  }
+
   function renameTab(id: string, rawName: string): boolean {
     const tab = tabs.value.find((item) => item.id === id)
     const name = rawName.trim()
     if (tab === undefined || name === '' || name.length > 120) return false
-    tab.name = name
+    setTabName(tab, name)
     persist()
     return true
   }
@@ -943,9 +949,12 @@ export const useJsonEditorStore = defineStore('json-editor', () => {
         if (requestTab !== active) return false
         const loaded = offerLoad(text, { kind: 'url', name: null, url }, `远程 ${url}`)
         if (loaded && requestTab !== null) {
-          requestTab.name = nextTabName(
-            new URL(url).pathname.split('/').filter(Boolean).at(-1) ?? '',
-            tabs.value.map((tab) => tab.name),
+          setTabName(
+            requestTab,
+            nextTabName(
+              new URL(url).pathname.split('/').filter(Boolean).at(-1) ?? '',
+              tabs.value.map((tab) => tab.name),
+            ),
           )
           persist()
         }
@@ -976,7 +985,7 @@ export const useJsonEditorStore = defineStore('json-editor', () => {
       if (requestTab !== active) return
       offerLoad(text, { kind: 'file', name: file.name, url: null }, `文件 ${file.name}`)
       if (pendingLoad.value === null && requestTab !== null) {
-        requestTab.name = nextTabName(file.name, tabs.value.map((tab) => tab.name))
+        setTabName(requestTab, nextTabName(file.name, tabs.value.map((tab) => tab.name)))
         persist()
       }
     } catch {

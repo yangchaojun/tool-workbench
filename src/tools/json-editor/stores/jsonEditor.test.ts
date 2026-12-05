@@ -262,6 +262,46 @@ describe('多标签工作区', () => {
     expect(renderedNames).toEqual(['Untitled 2'])
   })
 
+  it('上传文件后标签名变化通知界面更新', async () => {
+    const store = useJsonEditorStore()
+    let renderedNames: string[] = []
+    watch(
+      () => store.tabs.map((tab) => tab.name),
+      (names) => {
+        renderedNames = names
+      },
+      { immediate: true },
+    )
+    const file = {
+      size: 10,
+      name: 'upload.json',
+      text: () => Promise.resolve('{"loaded":true}'),
+    } as File
+
+    await store.loadFile(file)
+    expect(store.activeTab?.name).toBe('upload.json')
+    await nextTick()
+    expect(renderedNames).toEqual(['upload.json'])
+  })
+
+  it('URL 加载后标签名变化通知界面更新', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(new Response('{"loaded":true}', { status: 200 }))))
+    const store = useJsonEditorStore()
+    let renderedNames: string[] = []
+    watch(
+      () => store.tabs.map((tab) => tab.name),
+      (names) => {
+        renderedNames = names
+      },
+      { immediate: true },
+    )
+
+    expect(await store.loadUrl('https://example.test/data.json')).toBe(true)
+    expect(store.activeTab?.name).toBe('data.json')
+    await nextTick()
+    expect(renderedNames).toEqual(['data.json'])
+  })
+
   it('重命名拒绝空名称并持久化', () => {
     const store = useJsonEditorStore()
     const id = store.activeTabId
