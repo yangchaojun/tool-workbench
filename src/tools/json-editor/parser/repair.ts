@@ -5,7 +5,8 @@
  * 修复结果仍必须通过 JSON.parse 校验后才算成功——本模块绝不产出"直接可用"的数据。
  *
  * 覆盖的错误类型：尾逗号、单引号 / 中文引号字符串、无引号键、
- * // 与块注释、NaN / ±Infinity、末尾多余内容，以及成员/元素之间缺失的逗号与冒号。
+ * // 与块注释、NaN / ±Infinity、末尾多余内容、字符串内未转义的控制字符，
+ * 以及成员/元素之间缺失的逗号与冒号。
  */
 
 export interface RepairFix {
@@ -215,7 +216,12 @@ class Fixer {
           this.take(2)
           continue
         }
-        if (ch < ' ') this.fail('字符串内包含未转义的控制字符')
+        if (ch < ' ') {
+          this.pos += 1
+          // 借 JSON.stringify 取规范转义形式（去掉首尾引号）
+          this.replace(this.pos - 1, JSON.stringify(ch).slice(1, -1), '转义控制字符')
+          continue
+        }
         this.take()
       }
     }
