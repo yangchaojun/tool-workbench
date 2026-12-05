@@ -97,7 +97,7 @@ describe('多标签工作区', () => {
     store.switchTab(firstId)
     expect(store.canUndo).toBe(true)
     expect(store.undo()).toBe(true)
-    expect(store.input).toBe('{"a":3}')
+    expect(store.input).toBe('{"a":1}')
   })
 
   it('防抖校验只更新当前标签，不覆盖切换后的输入', async () => {
@@ -175,7 +175,7 @@ describe('多标签工作区', () => {
 
     expect(store.canUndo).toBe(true)
     expect(store.undo()).toBe(true)
-    expect(store.input).toBe('{"edited":2}')
+    expect(store.input).toBe('{"base":1}')
   })
 
   it('图谱数据变化后重置旧展开状态', async () => {
@@ -269,6 +269,137 @@ describe('多标签工作区', () => {
     expect(store.renameTab(id, '  config.json  ')).toBe(true)
     expect(store.activeTab?.name).toBe('config.json')
     expect(storedWorkspace().tabs[0].name).toBe('config.json')
+  })
+})
+
+describe('统一历史栈（改动前快照）', () => {
+  const fileMeta = { kind: 'file' as const, name: 'x.json', url: null }
+
+  it('载入的文档格式化、清空后可撤销', () => {
+    const store = useJsonEditorStore()
+    store.offerLoad('{"a":1,"b":2}', fileMeta, '文件 x.json')
+    store.format()
+    expect(store.input).toBe('{\n  "a": 1,\n  "b": 2\n}')
+    expect(store.undo()).toBe(true)
+    expect(store.input).toBe('{"a":1,"b":2}')
+    expect(store.data).toEqual({ a: 1, b: 2 })
+
+    store.clear()
+    expect(store.input).toBe('')
+    expect(store.undo()).toBe(true)
+    expect(store.input).toBe('{"a":1,"b":2}')
+  })
+
+  it('应用修复后可撤销回修复前的文本', () => {
+    const store = useJsonEditorStore()
+    store.offerLoad('{"a":1,}', fileMeta, '文件 x.json')
+    expect(store.result?.ok).toBe(false)
+    store.applyRepair('{"a":1}')
+    expect(store.result?.ok).toBe(true)
+    expect(store.undo()).toBe(true)
+    expect(store.input).toBe('{"a":1,}')
+    expect(store.result?.ok).toBe(false)
+  })
+
+  it('覆盖载入后可撤销回载入前的内容', () => {
+    const store = useJsonEditorStore()
+    store.offerLoad('{"first":1}', fileMeta, '文件 a.json')
+    store.offerLoad('{"second":2}', fileMeta, '文件 b.json')
+    store.confirmPendingLoad()
+    expect(store.input).toBe('{"second":2}')
+    expect(store.undo()).toBe(true)
+    expect(store.input).toBe('{"first":1}')
+  })
+
+  it('文本未变的整段写回不入栈', async () => {
+    const formatted = '{\n  "a": 1\n}'
+    const store = useJsonEditorStore()
+    store.setInput(formatted)
+    await nextTick()
+    store.validate()
+    await vi.advanceTimersByTimeAsync(300)
+    expect(store.canUndo).toBe(false)
+
+    store.format()
+    expect(store.canUndo).toBe(false)
+    store.minify()
+    expect(store.undo()).toBe(true)
+    expect(store.input).toBe(formatted)
+  })
+
+  it('键入后撤销回到键入前的文本', async () => {
+    const store = useJsonEditorStore()
+    store.setInput('{"a":1}')
+    await nextTick()
+    store.validate()
+    store.setInput('{"a":2}')
+    await nextTick()
+    await vi.advanceTimersByTimeAsync(300)
+
+    expect(store.undo()).toBe(true)
+    expect(store.input).toBe('{"a":1}')
+    expect(store.data).toEqual({ a: 1 })
+    expect(store.redo()).toBe(true)
+    expect(store.input).toBe('{"a":2}')
+  })
+
+  it('键入中途经过非法态，撤销回到键入前的合法数据', async () => {
+    const store = useJsonEditorStore()
+    store.setInput('{"a":1}')
+    await nextTick()
+    store.validate()
+    store.setInput('{"a":')
+    await nextTick()
+    await vi.advanceTimersByTimeAsync(300)
+    expect(store.result?.ok).toBe(false)
+    store.setInput('{"a":2}')
+    await nextTick()
+    await vi.advanceTimersByTimeAsync(300)
+
+    expect(store.undo()).toBe(true)
+    expect(store.input).toBe('{"a":1}')
+    expect(store.result?.ok).toBe(true)
+    expect(store.data).toEqual({ a: 1 })
+  })
+
+  it('撤销到非法中间态时重新校验，不沿用过期数据', async () => {
+    const store = useJsonEditorStore()
+    store.setInput('{"a":1}')
+    await nextTick()
+    store.validate()
+    store.setInput('{"a":')
+    await nextTick()
+    await vi.advanceTimersByTimeAsync(300)
+    // 距上次入栈超过合并窗口，之后的键入成为独立的历史条目
+    await vi.advanceTimersByTimeAsync(800)
+    store.setInput('{"a":2}')
+    await nextTick()
+    await vi.advanceTimersByTimeAsync(300)
+
+    expect(store.undo()).toBe(true)
+    expect(store.input).toBe('{"a":')
+    expect(store.result?.ok).toBe(false)
+    expect(store.dataStale).toBe(true)
+    expect(store.undo()).toBe(true)
+    expect(store.input).toBe('{"a":1}')
+    expect(store.result?.ok).toBe(true)
+  })
+
+  it('键入尚未校验时整段写回，撤销先回到键入的文本', async () => {
+    const store = useJsonEditorStore()
+    store.setInput('{"a":1}')
+    await nextTick()
+    store.validate()
+    store.setInput('{"a":2}')
+    await nextTick()
+
+    store.clear()
+    expect(store.input).toBe('')
+    expect(store.undo()).toBe(true)
+    expect(store.input).toBe('{"a":2}')
+    expect(store.result?.ok).toBe(true)
+    expect(store.undo()).toBe(true)
+    expect(store.input).toBe('{"a":1}')
   })
 })
 

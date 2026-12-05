@@ -345,8 +345,9 @@ export const useJsonEditorStore = defineStore('json-editor', () => {
 
   // ── 校验：引擎造值，定位器找错（docs/adr/0002）─────────────────
 
+  /** 数据源过期（文本未通过校验）时快照不带数据，恢复时走重新校验路径 */
   function markSettled() {
-    lastSettled = { text: input.value, data: data.value }
+    lastSettled = { text: input.value, data: dataStale.value ? undefined : data.value }
     if (active !== null) active.lastSettled = lastSettled
   }
 
@@ -375,8 +376,9 @@ export const useJsonEditorStore = defineStore('json-editor', () => {
   }
 
   function applyValidatedTab(tab: JsonTab) {
-    if (tab.input !== tab.lastSettled.text) tab.history.push({ text: tab.input, data: tab.data }, 'text')
-    tab.lastSettled = { text: tab.input, data: tab.data }
+    // 防抖校验即文本键入的提交点：入栈的是改动前的快照（ADR-0003）
+    if (tab.input !== tab.lastSettled.text) tab.history.push({ ...tab.lastSettled }, 'text')
+    tab.lastSettled = { text: tab.input, data: tab.dataStale ? undefined : tab.data }
     tab.historyVersion = tab.history.version
     if (tab !== active) return
     historyVersion.value = tab.history.version
@@ -510,6 +512,20 @@ export const useJsonEditorStore = defineStore('json-editor', () => {
   function commitTextInput() {
     if (active === null || input.value === lastSettled.text) return
     active.history.push({ ...lastSettled }, 'text')
+    syncHistoryVersion()
+  }
+
+  /**
+   * 整段写回前的入栈（ADR-0003：一切整段写回动作都留改动前快照）。
+   * 文本未变不入栈；键入尚未校验时，键入前的状态与键入后的文本各留一步。
+   */
+  function commitBeforeRewrite(next: string) {
+    if (active === null || next === input.value) return
+    commitTextInput()
+    active.history.push(
+      input.value === lastSettled.text ? { ...lastSettled } : { text: input.value, data: undefined },
+      'action',
+    )
     syncHistoryVersion()
   }
 
@@ -760,7 +776,7 @@ export const useJsonEditorStore = defineStore('json-editor', () => {
    */
   function applyTextTransform(text: string, forceValidate = false) {
     if (active === null) return
-    commitTextInput()
+    commitBeforeRewrite(text)
     input.value = text
     active.input = text
     active.lastValidationFailed = false
@@ -782,7 +798,7 @@ export const useJsonEditorStore = defineStore('json-editor', () => {
   /** 格式化/压缩：整段重写输入文本（数据不变），一次历史记录 */
   function rewriteInput(text: string, nextMode: OutputMode) {
     if (active === null) return
-    commitTextInput()
+    commitBeforeRewrite(text)
     input.value = text
     active.input = text
     result.value = { ok: true, data: data.value }
