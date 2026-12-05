@@ -30,29 +30,33 @@ export function unescapeJsonText(text: string): string {
 /** \uXXXX 与原生字符互转的档位 */
 export type UnicodeMode = 'all' | 'non-ascii'
 
+/** 0-9、a-f 的 ASCII 码，按码元每 4 位取一个 */
+const HEX_DIGITS = [
+  0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66,
+]
+const byteDecoder = new TextDecoder()
+
 /** 把文本中的字符编码为 \uXXXX 转义序列 */
 export function unicodeEncode(text: string, mode: UnicodeMode): string {
-  let result = ''
-  for (const ch of text) {
-    const code = ch.codePointAt(0) ?? 0
-    if (mode === 'non-ascii' && code >= 0x20 && code <= 0x7e) {
-      result += ch
+  const keepAscii = mode === 'non-ascii'
+  // 按 UTF-16 码元逐个转义：代理对自然拆成高、低位各 4 位十六进制，与按码点转义结果相同。
+  // 输出恒为 ASCII，写入字节缓冲后一次解码——逐字符拼字符串在大输入上是数量级的差距
+  const out = new Uint8Array(text.length * 6)
+  let k = 0
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i)
+    if (keepAscii && code >= 0x20 && code <= 0x7e) {
+      out[k++] = code
       continue
     }
-    // 代理对逐码点处理：先高位后低位，各产出 4 位十六进制
-    if (code > 0xffff) {
-      const high = Math.floor((code - 0x10000) / 0x400) + 0xd800
-      const low = ((code - 0x10000) % 0x400) + 0xdc00
-      result += `\\u${hex4(high)}\\u${hex4(low)}`
-    } else {
-      result += `\\u${hex4(code)}`
-    }
+    out[k++] = 0x5c // \
+    out[k++] = 0x75 // u
+    out[k++] = HEX_DIGITS[code >>> 12]!
+    out[k++] = HEX_DIGITS[(code >>> 8) & 15]!
+    out[k++] = HEX_DIGITS[(code >>> 4) & 15]!
+    out[k++] = HEX_DIGITS[code & 15]!
   }
-  return result
-}
-
-function hex4(code: number): string {
-  return code.toString(16).padStart(4, '0')
+  return byteDecoder.decode(k === out.length ? out : out.subarray(0, k))
 }
 
 /** 把 \uXXXX 转义序列还原为原生字符；无效序列原样保留 */
