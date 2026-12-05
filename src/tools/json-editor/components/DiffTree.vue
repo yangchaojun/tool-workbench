@@ -1,134 +1,65 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { NIcon } from 'naive-ui'
-import { ChevronDownOutline, ChevronForwardOutline } from '@vicons/ionicons5'
+import { NVirtualList } from 'naive-ui'
 
-import { jsonValueType, jsonValueTypeLabels } from './treeTypes'
 import type { DiffNode } from '../diff/diff'
+import { flattenDiff } from '../diff/diffRows'
+import DiffRow from './DiffRow.vue'
 
 /**
- * Diff 结果树：equal 容器默认折叠，含差异的容器默认展开。
- * 新增=绿、删除=红（删除线）、修改=琥珀、类型变更额外标注。
+ * Diff 结果树：结果树按展开态扁平化后交给虚拟列表，只渲染视口内的行
+ * （与树形视图同一做法，见 ADR-0005）。展开规则不变：根展开、含差异的容器展开。
+ *
+ * 各容器的展开态按行 key 记在 openById：首次出现时取默认规则并固定（等价于原先
+ * 每个节点组件各持一份 open）。手动折叠会一并丢弃子树后代的记录——重新展开时
+ * 它们回到默认规则，与原先「子组件随父容器折叠而卸载」一致。
  */
 
-const props = defineProps<{
-  node: DiffNode
-  depth: number
-}>()
+const props = defineProps<{ node: DiffNode }>()
 
-const hasChildren = computed(() => props.node.children.length > 0)
-const defaultOpen = computed(() =>
-  props.node.children.some((c) => c.status !== 'equal') || props.depth === 0,
-)
-const open = ref(defaultOpen.value)
+/** 行 key → 展开态；非响应式，改动一律递增 openVersion 触发重算 */
+const openById = new Map<string, boolean>()
+const openVersion = ref(0)
 
-const kindLeft = computed(() =>
-  props.node.leftType !== null ? jsonValueTypeLabels[props.node.leftType] : '',
-)
-const kindRight = computed(() =>
-  props.node.rightType !== null ? jsonValueTypeLabels[props.node.rightType] : '',
-)
-
-const statusMark = computed(() => {
-  switch (props.node.status) {
-    case 'added':
-      return '+'
-    case 'removed':
-      return '−'
-    case 'changed':
-      return '~'
-    default:
-      return ''
-  }
+const rows = computed(() => {
+  void openVersion.value
+  return flattenDiff(props.node, (key, suggested) => {
+    const open = openById.get(key)
+    if (open !== undefined) return open
+    openById.set(key, suggested)
+    return suggested
+  })
 })
 
-const rowClass = computed(() => {
-  switch (props.node.status) {
-    case 'added':
-      return 'bg-accent-50 text-accent'
-    case 'removed':
-      return 'bg-destructive-soft text-destructive line-through decoration-destructive'
-    case 'changed':
-      return 'bg-warning-soft text-json-number'
-    default:
-      return ''
+function toggle(key: string): void {
+  const open = openById.get(key) !== true
+  openById.set(key, open)
+  if (!open) {
+    const prefix = `${key}\u001f`
+    for (const descendant of openById.keys()) {
+      if (descendant.startsWith(prefix)) openById.delete(descendant)
+    }
   }
-})
-
-function preview(value: unknown): string {
-  if (typeof value === 'string') {
-    const quoted = `"${value}"`
-    return quoted.length > 60 ? `${quoted.slice(0, 59)}…` : quoted
-  }
-  if (value === null || typeof value !== 'object') return String(value)
-  const kind = jsonValueType(value)
-  if (kind === 'object') return `{…} ${Object.keys(value).length} 个键`
-  return `[…] ${(value as unknown[]).length} 项`
+  openVersion.value += 1
 }
 </script>
 
 <template>
-  <div class="diff-node font-mono text-json">
-    <div
-      class="group flex items-start gap-1 rounded px-1 hover:bg-muted"
-      :class="rowClass"
-      :style="{ paddingLeft: `${depth * 14 + 2}px` }"
-    >
-      <button
-        v-if="hasChildren"
-        type="button"
-        class="mt-0.5 shrink-0 cursor-pointer rounded p-0.5 text-muted-foreground hover:text-foreground"
-        :aria-label="open ? '折叠' : '展开'"
-        @click="open = !open"
-      >
-        <NIcon :size="13">
-          <ChevronDownOutline v-if="open" />
-          <ChevronForwardOutline v-else />
-        </NIcon>
-      </button>
-      <span v-else class="inline-block w-[18px] shrink-0" />
-
-      <span
-        v-if="statusMark !== ''"
-        class="mt-0.5 w-4 shrink-0 select-none text-center font-bold"
-      >{{ statusMark }}</span>
-      <span v-else class="w-4 shrink-0" />
-
-      <div class="min-w-0 flex-1 break-all">
-        <span v-if="depth === 0" class="text-muted-foreground">(根)</span>
-        <template v-else>
-          <span class="font-medium text-foreground">"{{ node.key }}"</span>
-          <span class="text-muted-foreground">:&nbsp;</span>
-        </template>
-
-        <template v-if="hasChildren && open">
-          <span class="text-muted-foreground">{{ node.leftType !== null || node.rightType !== null ? '' : Array.isArray(node.left) ? '[' : '{' }}</span>
-        </template>
-        <template v-else-if="hasChildren">
-          <span class="text-muted-foreground">{{ Array.isArray(node.left) || Array.isArray(node.right) ? '[…]' : '{…}' }}</span>
-        </template>
-        <template v-else-if="node.typeChanged">
-          <span class="text-muted-foreground">{{ kindLeft }} → </span>
-          <span>{{ preview(node.right) }}</span>
-          <span class="ml-1 text-xs text-muted-foreground">（{{ kindLeft }} 改为 {{ kindRight }}）</span>
-        </template>
-        <template v-else>
-          <span>{{ preview(node.status === 'removed' ? node.left : node.right) }}</span>
-          <span v-if="node.status === 'changed'" class="ml-1 text-xs text-muted-foreground" :title="preview(node.left)">
-            原值：{{ preview(node.left) }}
-          </span>
-        </template>
-      </div>
-    </div>
-
-    <template v-if="hasChildren && open">
-      <DiffTree v-for="child in node.children" :key="child.key" :node="child" :depth="depth + 1" />
+  <NVirtualList
+    :items="rows"
+    :item-size="26"
+    item-resizable
+    class="max-h-[60vh] font-mono text-json"
+  >
+    <template #default="{ item }">
       <div
+        v-if="item.type === 'close'"
         class="text-muted-foreground"
-        :style="{ paddingLeft: `${depth * 14 + 2}px` }"
+        :style="{ paddingLeft: `${item.depth * 14 + 2}px` }"
       >
-        {{ Array.isArray(node.left) ? ']' : '}' }}
+        {{ Array.isArray(item.node.left) ? ']' : '}' }}
       </div>
+      <DiffRow v-else :row="item" @toggle="toggle(item.key)" />
     </template>
-  </div>
+  </NVirtualList>
 </template>

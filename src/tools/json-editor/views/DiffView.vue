@@ -161,9 +161,7 @@ async function onFile(event: Event, side: 'left' | 'right') {
             <span class="text-json-number">~ {{ stats?.changed ?? 0 }} 修改</span>
           </template>
         </div>
-        <div v-if="!identical" class="max-h-[60vh] overflow-auto">
-          <DiffTree :node="diffResult" :depth="0" />
-        </div>
+        <DiffTree v-if="!identical" :node="diffResult" />
       </template>
     </div>
   </div>
