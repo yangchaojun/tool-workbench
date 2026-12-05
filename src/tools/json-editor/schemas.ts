@@ -1,8 +1,11 @@
 import { z } from 'zod'
 
+/** 标签名长度上限：名称生成须遵守——落盘后超长会让整个工作区被判坏丢弃 */
+export const TAB_NAME_MAX_LENGTH = 120
+
 const persistedTabSchema = z.object({
   id: z.string().min(1),
-  name: z.string().min(1).max(120).default('Untitled'),
+  name: z.string().min(1).max(TAB_NAME_MAX_LENGTH).default('Untitled'),
   input: z.string().max(262_144).default(''),
 })
 
@@ -32,14 +35,22 @@ export function nextTabName(base: string, names: readonly string[]): string {
   const trimmed = base.trim()
   if (trimmed === '') return nextUntitledTabName(names)
   const used = new Set(names)
-  if (!used.has(trimmed)) return trimmed
-
   const extensionIndex = trimmed.lastIndexOf('.')
-  const stem = extensionIndex > 0 ? trimmed.slice(0, extensionIndex) : trimmed
-  const extension = extensionIndex > 0 ? trimmed.slice(extensionIndex) : ''
-  let index = 2
-  while (used.has(`${stem} ${index}${extension}`)) index += 1
-  return `${stem} ${index}${extension}`
+  // 扩展名过长时主体和序号留不出位置，不再单独保留
+  const extension =
+    extensionIndex > 0 && trimmed.length - extensionIndex <= TAB_NAME_MAX_LENGTH - 4
+      ? trimmed.slice(extensionIndex)
+      : ''
+  const stem = extension === '' ? trimmed : trimmed.slice(0, extensionIndex)
+  let index = 1
+  for (;;) {
+    const ordinal = index === 1 ? '' : ` ${index}`
+    // 截断只动主体，序号与扩展名完整保留：截断后不同序号不会撞名
+    const kept = stem.slice(0, TAB_NAME_MAX_LENGTH - ordinal.length - extension.length)
+    const candidate = `${kept}${ordinal}${extension}`
+    if (!used.has(candidate)) return candidate
+    index += 1
+  }
 }
 
 /** 序列化后的完整工作区预算，包含标签名和 JSON 元数据。 */
